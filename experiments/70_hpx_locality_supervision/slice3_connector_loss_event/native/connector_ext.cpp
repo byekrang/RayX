@@ -102,6 +102,12 @@ int ext_stop_disconnect() {
     int rc = 0;
     {
         py::gil_scoped_release release;
+        if (g_supervision_active.exchange(false)) {
+            hpx::run_as_hpx_thread([]() {
+                hpx::error_code ec(hpx::throwmode::lightweight);
+                hpx::supervision::finalize();
+            });
+        }
         hpx::post([]() { hpx::disconnect(); });
         rc = hpx::stop();
     }

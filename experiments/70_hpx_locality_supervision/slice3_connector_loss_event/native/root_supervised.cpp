@@ -373,11 +373,19 @@ int main(int argc, char* argv[]) {
         jkv("hpx_have_force_disconnect", jbool(have_force_disconnect)) + "," +
         jkv("unix", jnum(now_unix())) + "}\n");
 
+    bool sup_finalized = false;
+    auto finalize_supervision_once = [&]() {
+        if (!sup_finalized) {
+            sup_finalized = true;
+            hpx::run_as_hpx_thread([]() {
+                hpx::error_code ec(hpx::throwmode::lightweight);
+                hpx::supervision::finalize();
+            });
+        }
+    };
+
     auto finish = [&](int rc, const std::string& note) {
-        hpx::run_as_hpx_thread([]() {
-            hpx::error_code ec(hpx::throwmode::lightweight);
-            hpx::supervision::finalize();
-        });
+        finalize_supervision_once();
         write_text(g_bootdir + "/root.finish_note",
             "{" + jkv("rc", jnum(rc)) + "," + jkv("note", jstr(note)) + "}\n");
         hpx::post([]() { hpx::finalize(); });
@@ -755,6 +763,20 @@ int main(int argc, char* argv[]) {
         jkv("c_join_epoch", jnum(static_cast<long long>(peer_c.join_epoch))) + "," +
         jkv("b_locality", jnum(roles["b"])) + "," + jkv("c_locality", jnum(roles["c"])) + "," +
         jkv("unix", jnum(now_unix())) + "}\n");
+
+    finalize_supervision_once();
+
+    // Wait for Python to cleanly disconnect surviving connectors (a & c)
+    // BEFORE root enters hpx::finalize() / hpx::stop().
+    {
+        auto const deadline = steady::now() + std::chrono::seconds(25);
+        std::string const disc_marker = g_bootdir + "/connectors.disconnected";
+        while (steady::now() < deadline) {
+            std::ifstream f(disc_marker);
+            if (f.good()) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+    }
 
     return finish(0, "slice3b sequence complete");
 }
