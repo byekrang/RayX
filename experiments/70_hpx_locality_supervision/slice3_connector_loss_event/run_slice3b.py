@@ -717,6 +717,19 @@ def live_local_run(args):
                                            args.replacement_timeout_s + 20, root_proc,
                                            "root_result")
 
+        # Cleanly disconnect surviving connect-mode localities so root's hpx::finalize()
+        # does not block waiting for them to leave AGAS.
+        m["surviving_disconnects"] = {}
+        for k in ("a", "c"):
+            if k in handles:
+                m["surviving_disconnects"][k] = _ray_get(
+                    ray, handles[k].stop_hpx.remote(), 20, f"{k}_stop_hpx")
+
+        tmp_disc = os.path.join(boot, "connectors.disconnected.tmp")
+        with open(tmp_disc, "w") as f:
+            json.dump({"ts": time.time()}, f)
+        os.replace(tmp_disc, os.path.join(boot, "connectors.disconnected"))
+        
         exited, rc, killed = x68._wait_proc(root_proc, time.time() + 30)
         m["root_exit_path"] = x68._exit_path(exited, rc, killed)
 
